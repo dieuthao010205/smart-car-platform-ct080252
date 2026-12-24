@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CAR_VN_01 — Server Dashboard</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    body { margin:0; font-family:system-ui,sans-serif; background:#0b1220; color:#e6edf7; }
+    header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px; background:#111a2e; border-bottom:1px solid #243354; }
+    .grid { display:grid; grid-template-columns:1.6fr 1fr; gap:12px; padding:12px; height:calc(100vh - 58px); }
+    #map { height:100%; border-radius:10px; border:1px solid #243354; }
+    .panel { display:flex; flex-direction:column; gap:10px; overflow:auto; }
+    .card { background:#111a2e; border:1px solid #243354; border-radius:10px; padding:12px; }
+    button { padding:6px 10px; margin:2px; border-radius:6px; border:1px solid #38bdf8; background:#0369a1; color:#fff; cursor:pointer; }
+    .log { font-family:monospace; font-size:12px; max-height:220px; overflow:auto; background:#090f1d; padding:8px; border-radius:8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>SMART CAR · FASTAPI + SQLITE</strong>
+    <span id="wsState">WS: connecting...</span>
+  </header>
+  <div class="grid">
+    <div id="map"></div>
+    <div class="panel">
+      <div class="card">
+        <div>Tốc độ: <strong id="spd">0.0 km/h</strong> | RPM: <strong id="rpm">-</strong> | Hướng: <strong id="hdg">-</strong></div>
+        <div style="margin-top:8px;">
+          <button onclick="cmd('SET_LOCK', true)">Khóa</button>
+          <button onclick="cmd('SET_LOCK', false)">Mở</button>
+          <button onclick="cmd('SET_HEADLIGHT', true)">Đèn pha ON</button>
+          <button onclick="cmd('SET_HEADLIGHT', false)">Đèn pha OFF</button>
+          <button onclick="cmd('SET_HAZARD', true)">Hazard ON</button>
+          <button onclick="cmd('SET_SOS', true)">SOS ON</button>
+          <button onclick="cmd('SET_SOS', false)">SOS OFF</button>
+        </div>
+      </div>
+      <div class="card">
+        <strong>Lịch sử cảnh báo & ACK</strong>
+        <div id="log" class="log"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const API = "http://127.0.0.1:8000";
+    const map = L.map("map").setView([20.9868, 105.8342], 15);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
+    const marker = L.marker([20.9868, 105.8342]).addTo(map);
+    const trail = L.polyline([], { color: "#38bdf8", weight: 4 }).addTo(map);
+    const logEl = document.getElementById("log");
+
+    function addLog(text) {
+      logEl.innerHTML = `${new Date().toLocaleTimeString("vi-VN")} — ${text}<br>` + logEl.innerHTML;
+    }
+
+    function applyTelemetry(d) {
+      const lat = Number(d.lat ?? d.latitude);
+      const lng = Number(d.lng ?? d.longitude);
+      if (!Number.isNaN(lat) && !Number.isNaN(lng)) {
+        marker.setLatLng([lat, lng]);
+        trail.addLatLng([lat, lng]);
+        map.panTo([lat, lng], { animate: false });
+      }
+      document.getElementById("spd").textContent = `${Number(d.speed_kmh ?? 0).toFixed(1)} km/h`;
+      document.getElementById("rpm").textContent = d.rpm ?? "-";
+      document.getElementById("hdg").textContent = `${Math.round(d.heading_deg ?? 0)}°`;
+    }
+
+    async function loadHistory() {
+      const res = await fetch(`${API}/api/history?limit=150`);
+      const data = await res.json();
+      for (const row of data.telemetry || []) applyTelemetry(row);
+      for (const ev of data.events || []) addLog(`[${ev.kind}] ${ev.detail}`);
+    }
+
+    async function cmd(command, value) {
+      await fetch(`${API}/api/command`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command, value })
+      });
+      addLog(`[TX] ${command}=${JSON.stringify(value)}`);
+    }
+
+    loadHistory();
+    const ws = new WebSocket("ws://127.0.0.1:8000/ws");
+    ws.onopen = () => (document.getElementById("wsState").textContent = "WS: connected");
+    ws.onclose = () => (document.getElementById("wsState").textContent = "WS: closed");
+    ws.onmessage = (ev) => {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "telemetry") applyTelemetry(msg.data);
+      if (msg.type === "ack") addLog(`[ACK] ${JSON.stringify(msg.data)}`);
+    };
+  </script>
+</body>
+</html>
