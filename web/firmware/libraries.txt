@@ -1,4 +1,0 @@
-PubSubClient
-ArduinoJson
-ESP32Servo
-TinyGPSPlus
